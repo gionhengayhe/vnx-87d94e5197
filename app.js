@@ -220,6 +220,8 @@ function toast(msg) {
 
 /* ---------------- Home rendering ---------------- */
 function renderHome() {
+  if (locked) return;
+  $("#lockBtn").hidden = !getPin();
   const totals = Object.fromEntries(CATS.map((c) => [c.key, catTotal(c.key)]));
   const group = { hand: 0, coming: 0, owe: 0 };
   for (const c of CATS) group[c.group] += totals[c.key];
@@ -474,9 +476,206 @@ function renderMenu() {
     <div class="menu-list">
       <button class="btn mint" data-action="export">⬇️ Tải bản sao lưu (.json)</button>
       <button class="btn ghost" data-action="import">⬆️ Khôi phục từ bản sao lưu</button>
+    </div>
+    <h4 class="menu-h">Mã PIN 🔐</h4>
+    <p class="note-text">${getPin()
+      ? "Đang bật: mở app phải nhập mã PIN, và app tự khoá khi cậu rời đi quá 1 phút."
+      : `Đặt mã PIN ${PIN_LEN} số để người khác cầm máy cũng không xem được số tiền.`}</p>
+    <div class="menu-list">
+      ${getPin()
+        ? `<button class="btn primary" data-action="lock-now">🔒 Khoá ngay</button>
+           <button class="btn ghost" data-action="change-pin">🔑 Đổi mã PIN</button>
+           <button class="btn ghost" data-action="remove-pin">🔓 Tắt mã PIN</button>`
+        : `<button class="btn primary" data-action="set-pin">🔐 Đặt mã PIN</button>`}
+    </div>
+    <h4 class="menu-h">Vùng nguy hiểm</h4>
+    <div class="menu-list">
       <button class="btn danger" data-action="reset">🧨 Xoá toàn bộ dữ liệu</button>
     </div>`;
 }
+
+/* ---------------- Khoá mã PIN ----------------
+   Mã PIN không lưu dạng chữ thường: chỉ lưu bản băm (SHA-256 + muối) trong
+   trình duyệt. Đây là lớp che màn hình cho người cầm máy, không phải mã hoá. */
+const PIN_KEY = "vi-nho-xinh-pin";
+const PIN_LEN = 6;
+const AUTO_LOCK_MS = 60 * 1000;
+let locked = false;
+
+function getPin() {
+  try { return JSON.parse(localStorage.getItem(PIN_KEY) || "null"); } catch { return null; }
+}
+
+function storePin(rec) {
+  try {
+    if (rec) localStorage.setItem(PIN_KEY, JSON.stringify(rec));
+    else localStorage.removeItem(PIN_KEY);
+    return true;
+  } catch { return false; }
+}
+
+async function hashPin(pin, salt, algo) {
+  const text = salt + ":" + pin;
+  if (algo === "sha256") {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let h = 2166136261; // FNV-1a dự phòng khi trình duyệt không có crypto.subtle
+  for (const ch of text) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+
+async function makePinRecord(pin) {
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const algo = window.crypto && crypto.subtle ? "sha256" : "fnv";
+  return { salt, algo, hash: await hashPin(pin, salt, algo) };
+}
+
+async function checkPin(pin) {
+  const rec = getPin();
+  if (!rec) return true;
+  try { return (await hashPin(pin, rec.salt, rec.algo)) === rec.hash; } catch { return false; }
+}
+
+/** Bàn phím số toàn màn hình.
+    onSubmit(pin) trả về: true = xong | { error?, title?, sub? } = nhập tiếp */
+function pinPad({ title, sub, canCancel = false, showForgot = false, onSubmit }) {
+  return new Promise((resolve) => {
+    const el = document.createElement("div");
+    el.className = "lock";
+    el.innerHTML = `
+      <div class="lock-box" role="dialog" aria-modal="true">
+        <div class="lock-pig">🐷</div>
+        <h2 class="lock-title"></h2>
+        <p class="lock-sub"></p>
+        <div class="dots">${"<i></i>".repeat(PIN_LEN)}</div>
+        <div class="pad">
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join("")}
+          <button data-k="cancel" class="pad-ghost">${canCancel ? "Huỷ" : ""}</button>
+          <button data-k="0">0</button>
+          <button data-k="back" class="pad-ghost" aria-label="Xoá số">⌫</button>
+        </div>
+        ${showForgot ? `<button class="link-btn lock-forgot" data-k="forgot">Quên mã PIN?</button>` : ""}
+      </div>`;
+    const $t = el.querySelector(".lock-title"), $s = el.querySelector(".lock-sub");
+    const dots = [...el.querySelectorAll(".dots i")];
+    $t.textContent = title;
+    $s.textContent = sub || "";
+    let pin = "", busy = false;
+    const draw = () => dots.forEach((d, i) => d.classList.toggle("on", i < pin.length));
+    const finish = (v) => {
+      document.removeEventListener("keydown", onKey, true);
+      el.remove();
+      resolve(v);
+    };
+    const press = async (k) => {
+      if (busy) return;
+      if (k === "cancel") { if (canCancel) finish(null); return; }
+      if (k === "forgot") {
+        busy = true;
+        const ok = await askConfirm("Quên mã PIN thì chỉ có cách xoá sạch dữ liệu trên máy này rồi bắt đầu lại (có bản sao lưu thì khôi phục được). Xoá nhé?", "Xoá & mở khoá", true);
+        busy = false;
+        if (ok) finish("forgot");
+        return;
+      }
+      if (k === "back") pin = pin.slice(0, -1);
+      else if (/^\d$/.test(k) && pin.length < PIN_LEN) pin += k;
+      draw();
+      if (pin.length < PIN_LEN) return;
+      busy = true;
+      const r = await onSubmit(pin);
+      busy = false;
+      if (r === true) { finish(pin); return; }
+      pin = "";
+      draw();
+      if (r && r.title) $t.textContent = r.title;
+      if (r && (r.sub || r.error)) $s.textContent = r.error || r.sub;
+      $s.classList.toggle("bad", !!(r && r.error));
+      if (r && r.error) {
+        const box = el.querySelector(".dots");
+        box.classList.remove("shake");
+        void box.offsetWidth;
+        box.classList.add("shake");
+      }
+    };
+    const onKey = (e) => {
+      if (document.querySelector(".confirm-wrap")) return;
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === "Backspace") press("back");
+      else if (e.key === "Escape" && canCancel) press("cancel");
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-k]");
+      if (b) press(b.dataset.k);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(el);
+  });
+}
+
+async function lockNow() {
+  if (!getPin() || locked) return;
+  locked = true;
+  if (sheet) closeSheetSilently();
+  $(".app").hidden = true;
+  const r = await pinPad({
+    title: "Nhập mã PIN",
+    sub: "Ví đang được khoá 🔒",
+    showForgot: true,
+    onSubmit: async (pin) => ((await checkPin(pin)) ? true : { error: "Sai mã PIN rồi, thử lại nha 🥺" }),
+  });
+  if (r === "forgot") {
+    storePin(null);
+    state = defaultState();
+    saveLocal();
+    toast("Đã xoá dữ liệu & mở khoá 🌱");
+  }
+  locked = false;
+  $(".app").hidden = false;
+  renderHome();
+}
+
+function closeSheetSilently() {
+  sheet = null;
+  $("#overlay").hidden = true;
+  document.body.style.overflow = "";
+}
+
+async function setupPin() {
+  let first = null;
+  const r = await pinPad({
+    title: "Đặt mã PIN mới",
+    sub: `Nhập ${PIN_LEN} số dễ nhớ với cậu`,
+    canCancel: true,
+    onSubmit: async (pin) => {
+      if (!first) { first = pin; return { title: "Nhập lại mã PIN", sub: "Để chắc là không gõ nhầm nha" }; }
+      if (pin !== first) { first = null; return { title: "Đặt mã PIN mới", error: "Hai lần không khớp, nhập lại từ đầu nha" }; }
+      return true;
+    },
+  });
+  if (!r) return false;
+  if (!storePin(await makePinRecord(r))) { toast("Không lưu được mã PIN 😢"); return false; }
+  return true;
+}
+
+async function verifyCurrentPin(title) {
+  const r = await pinPad({
+    title,
+    sub: "Nhập mã PIN hiện tại",
+    canCancel: true,
+    onSubmit: async (pin) => ((await checkPin(pin)) ? true : { error: "Sai mã PIN rồi 🥺" }),
+  });
+  return !!r;
+}
+
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) lockNow();
+});
 
 /* ---------------- Actions ---------------- */
 function readAmount() {
@@ -496,6 +695,23 @@ const actions = {
     renderHome();
   },
   "open-menu"() { openSheet("menu"); },
+  "lock-now"() { lockNow(); },
+  async "set-pin"() {
+    if (await setupPin()) toast("Đã bật mã PIN 🔐");
+    if (sheet) renderSheet();
+    renderHome();
+  },
+  async "change-pin"() {
+    if (!(await verifyCurrentPin("Đổi mã PIN"))) return;
+    if (await setupPin()) toast("Đã đổi mã PIN 🔑");
+  },
+  async "remove-pin"() {
+    if (!(await verifyCurrentPin("Tắt mã PIN"))) return;
+    storePin(null);
+    toast("Đã tắt mã PIN 🔓");
+    if (sheet) renderSheet();
+    renderHome();
+  },
   "open-cat"(btn) { openSheet(btn.dataset.key); },
   close() { closeSheet(); },
   back() { sheet.view = "main"; sheet.editId = null; renderSheet(); },
@@ -716,4 +932,5 @@ window.addEventListener("storage", (e) => {
   }
 });
 
-renderHome();
+if (getPin()) lockNow();
+else renderHome();
