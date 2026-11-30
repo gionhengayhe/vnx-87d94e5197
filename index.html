@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Ví Nhỏ Xinh</title>
+  <meta name="theme-color" content="#ffe4ef" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐷</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap&subset=vietnamese" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="deco" aria-hidden="true">
+    <span style="top:6%;left:4%">✿</span>
+    <span style="top:18%;right:6%">♡</span>
+    <span style="top:46%;left:2%">☁</span>
+    <span style="top:70%;right:3%">✦</span>
+    <span style="top:88%;left:8%">♡</span>
+  </div>
+
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-pig">🐷</span>
+        <div>
+          <h1>Ví Nhỏ Xinh</h1>
+          <p class="hello" id="hello">Chào cậu ~</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" data-action="toggle-hide" id="eyeBtn" title="Ẩn/hiện số tiền">👀</button>
+        <button class="icon-btn" data-action="open-menu" title="Sao lưu & cài đặt">⚙️</button>
+      </div>
+    </header>
+
+    <section class="summary" id="summary"></section>
+
+    <section>
+      <div class="section-title">
+        <h2>Các ví của mình <span class="sparkle">✨</span></h2>
+      </div>
+      <div class="grid" id="grid"></div>
+    </section>
+
+    <section>
+      <div class="section-title">
+        <h2>Nhật ký thay đổi <span class="sparkle">📒</span></h2>
+        <button class="link-btn" data-action="clear-history">Xoá nhật ký</button>
+      </div>
+      <ul class="history" id="history"></ul>
+    </section>
+
+    <div class="sync">💾 Dữ liệu chỉ lưu trong trình duyệt trên máy này</div>
+    <footer class="foot">Làm với 💖 · Ví Nhỏ Xinh</footer>
+  </main>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden />
+
+  <script src="app.js"></script>
+</body>
+</html>
