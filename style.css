@@ -265,6 +265,26 @@ textarea.input { height: 76px; padding: 12px 14px; resize: vertical; }
 .recon-list li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: 13px; font-weight: 800; }
 .recon-list li:last-child { border-bottom: 0; }
 .muted { color: var(--muted); }
+.recon-diff { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.recon-diff .v { font-size: 22px; }
+.segs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.seg { border: 2px solid var(--line); background: #fff; border-radius: 16px; padding: 10px 12px; font-weight: 900; font-size: 14px; text-align: left; }
+.seg small { display: block; font-size: 12px; font-weight: 800; color: var(--muted); margin-top: 2px; }
+.seg.on { border-color: var(--c); background: var(--c-soft); }
+
+/* thẻ đối chiếu ở màn hình chính */
+.recon-card {
+  width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 12px; text-align: left;
+  border: 0; border-radius: 20px; padding: 12px 14px; background: var(--card); box-shadow: var(--shadow);
+  transition: transform .15s;
+}
+.recon-card:active { transform: scale(.98); }
+.rc-emo { width: 38px; height: 38px; border-radius: 13px; background: #dcecff; display: grid; place-items: center; font-size: 18px; flex: none; }
+.rc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rc-title { font-weight: 900; font-size: 14.5px; }
+.rc-sub { font-size: 12px; font-weight: 700; color: var(--muted); }
+.rc-val { font-weight: 900; font-size: 16px; white-space: nowrap; }
+.rc-go { font-size: 24px; color: var(--muted); font-weight: 900; }
 
 /* toast */
 .toast {
