@@ -120,35 +120,42 @@ function saveLocal() {
 
 function save() {
   saveLocal();
+  markDirty();
 }
 
 /* ---------------- Hộp xác nhận dễ thương (thay cho confirm()) ---------------- */
-function askConfirm(msg, okLabel = "Đồng ý", danger = false) {
+/** choices: [{ v, label, cls }] — trả về v của nút được bấm, hoặc null nếu đóng hộp */
+function askChoice(msg, choices, emo = "🐰") {
   return new Promise((resolve) => {
     const wrap = document.createElement("div");
     wrap.className = "confirm-wrap";
     wrap.innerHTML = `
       <div class="confirm-box" role="alertdialog" aria-modal="true">
-        <div class="confirm-emo">${danger ? "🙀" : "🐰"}</div>
+        <div class="confirm-emo">${emo}</div>
         <p></p>
-        <div class="btn-row">
-          <button class="btn ghost" data-c="0">Thôi</button>
-          <button class="btn ${danger ? "danger" : "primary"}" data-c="1"></button>
-        </div>
+        <div class="btn-row">${choices.map((c, i) => `<button class="btn ${c.cls || "ghost"}" data-c="${i}"></button>`).join("")}</div>
       </div>`;
     wrap.querySelector("p").textContent = msg;
-    wrap.querySelector('[data-c="1"]').textContent = okLabel;
+    choices.forEach((c, i) => { wrap.querySelector(`[data-c="${i}"]`).textContent = c.label; });
     const done = (v) => { wrap.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
     wrap.addEventListener("click", (e) => {
       const b = e.target.closest("[data-c]");
-      if (b) done(b.dataset.c === "1");
-      else if (e.target === wrap) done(false);
+      if (b) done(choices[b.dataset.c].v);
+      else if (e.target === wrap) done(null);
     });
     document.addEventListener("keydown", onKey, true);
     document.body.appendChild(wrap);
-    wrap.querySelector('[data-c="1"]').focus();
+    wrap.querySelector(`[data-c="${choices.length - 1}"]`).focus();
   });
+}
+
+async function askConfirm(msg, okLabel = "Đồng ý", danger = false) {
+  const v = await askChoice(msg, [
+    { v: false, label: "Thôi" },
+    { v: true, label: okLabel, cls: danger ? "danger" : "primary" },
+  ], danger ? "🙀" : "🐰");
+  return v === true;
 }
 
 /* ---------------- Helpers ---------------- */
@@ -265,8 +272,6 @@ function toast(msg) {
 
 /* ---------------- Home rendering ---------------- */
 function renderHome() {
-  if (locked) return;
-  $("#lockBtn").hidden = !getPin();
   const { totals, group, net } = computeTotals();
 
   $("#eyeBtn").textContent = state.hidden ? "🙈" : "👀";
@@ -340,6 +345,8 @@ function renderHome() {
     hr < 11 ? "Chào buổi sáng ☀️ hôm nay tiêu ít thôi nha" :
     hr < 14 ? "Trưa rồi, ăn gì ngon chưa? 🍜" :
     hr < 18 ? "Buổi chiều vui vẻ nha 🌼" : "Tối rồi, kiểm tra ví chút nè 🌙";
+
+  renderSyncBar();
 }
 
 /* ---------------- Sheet (bottom modal) ---------------- */
@@ -605,21 +612,13 @@ function renderMenu() {
       <div><h3>Sao lưu & cài đặt</h3><p>Giữ dữ liệu an toàn nè</p></div>
       <button class="icon-btn close" data-action="close">✖️</button>
     </div>
-    <p class="note-text">Dữ liệu chỉ nằm trong trình duyệt này. Thỉnh thoảng hãy tải bản sao lưu về máy để lỡ xoá lịch sử duyệt web cũng không mất nha 🐣</p>
+    <h4 class="menu-h">Đồng bộ giữa các máy ☁️</h4>
+    ${renderSyncMenu()}
+    <h4 class="menu-h">Sao lưu ra file 📦</h4>
+    <p class="note-text">Tải một bản sao lưu về máy để cất giữ riêng, phòng khi cần khôi phục.</p>
     <div class="menu-list">
       <button class="btn mint" data-action="export">⬇️ Tải bản sao lưu (.json)</button>
       <button class="btn ghost" data-action="import">⬆️ Khôi phục từ bản sao lưu</button>
-    </div>
-    <h4 class="menu-h">Mã PIN 🔐</h4>
-    <p class="note-text">${getPin()
-      ? "Đang bật: mở app phải nhập mã PIN, và app tự khoá khi cậu rời đi quá 1 phút."
-      : `Đặt mã PIN ${PIN_LEN} số để người khác cầm máy cũng không xem được số tiền.`}</p>
-    <div class="menu-list">
-      ${getPin()
-        ? `<button class="btn primary" data-action="lock-now">🔒 Khoá ngay</button>
-           <button class="btn ghost" data-action="change-pin">🔑 Đổi mã PIN</button>
-           <button class="btn ghost" data-action="remove-pin">🔓 Tắt mã PIN</button>`
-        : `<button class="btn primary" data-action="set-pin">🔐 Đặt mã PIN</button>`}
     </div>
     <h4 class="menu-h">Vùng nguy hiểm</h4>
     <div class="menu-list">
@@ -627,147 +626,51 @@ function renderMenu() {
     </div>`;
 }
 
-/* ---------------- Khoá mã PIN ----------------
-   Mã PIN không lưu dạng chữ thường: chỉ lưu bản băm (SHA-256 + muối) trong
-   trình duyệt. Đây là lớp che màn hình cho người cầm máy, không phải mã hoá. */
-const PIN_KEY = "vi-nho-xinh-pin";
-const PIN_LEN = 6;
-const AUTO_LOCK_MS = 60 * 1000;
-let locked = false;
-
-function getPin() {
-  try { return JSON.parse(localStorage.getItem(PIN_KEY) || "null"); } catch { return null; }
-}
-
-function storePin(rec) {
-  try {
-    if (rec) localStorage.setItem(PIN_KEY, JSON.stringify(rec));
-    else localStorage.removeItem(PIN_KEY);
-    return true;
-  } catch { return false; }
-}
-
-async function hashPin(pin, salt, algo) {
-  const text = salt + ":" + pin;
-  if (algo === "sha256") {
-    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  let h = 2166136261; // FNV-1a dự phòng khi trình duyệt không có crypto.subtle
-  for (const ch of text) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
-  return (h >>> 0).toString(16);
-}
-
-async function makePinRecord(pin) {
-  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const algo = window.crypto && crypto.subtle ? "sha256" : "fnv";
-  return { salt, algo, hash: await hashPin(pin, salt, algo) };
-}
-
-async function checkPin(pin) {
-  const rec = getPin();
-  if (!rec) return true;
-  try { return (await hashPin(pin, rec.salt, rec.algo)) === rec.hash; } catch { return false; }
-}
-
-/** Bàn phím số toàn màn hình.
-    onSubmit(pin) trả về: true = xong | { error?, title?, sub? } = nhập tiếp */
-function pinPad({ title, sub, canCancel = false, showForgot = false, onSubmit }) {
-  return new Promise((resolve) => {
-    const el = document.createElement("div");
-    el.className = "lock";
-    el.innerHTML = `
-      <div class="lock-box" role="dialog" aria-modal="true">
-        <div class="lock-pig">🐷</div>
-        <h2 class="lock-title"></h2>
-        <p class="lock-sub"></p>
-        <div class="dots">${"<i></i>".repeat(PIN_LEN)}</div>
-        <div class="pad">
-          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join("")}
-          <button data-k="cancel" class="pad-ghost">${canCancel ? "Huỷ" : ""}</button>
-          <button data-k="0">0</button>
-          <button data-k="back" class="pad-ghost" aria-label="Xoá số">⌫</button>
-        </div>
-        ${showForgot ? `<button class="link-btn lock-forgot" data-k="forgot">Quên mã PIN?</button>` : ""}
+function renderSyncMenu() {
+  if (syncOn()) {
+    const bad = syncStatus.s === "error" || syncStatus.s === "conflict";
+    return `
+      <div class="sync-status ${bad ? "err" : ""}">${esc(syncText())}</div>
+      <p class="note-text">Mỗi lần cậu sửa số liệu, app tự gửi lên GitHub (đã mã hoá). Mở app trên máy khác là tự có bản mới nhất.</p>
+      <div class="menu-list">
+        <button class="btn mint" data-action="sync-now">🔄 Đồng bộ ngay</button>
+        <button class="btn ghost" data-action="sync-off">Tắt đồng bộ trên máy này</button>
       </div>`;
-    const $t = el.querySelector(".lock-title"), $s = el.querySelector(".lock-sub");
-    const dots = [...el.querySelectorAll(".dots i")];
-    $t.textContent = title;
-    $s.textContent = sub || "";
-    let pin = "", busy = false;
-    const draw = () => dots.forEach((d, i) => d.classList.toggle("on", i < pin.length));
-    const finish = (v) => {
-      document.removeEventListener("keydown", onKey, true);
-      el.remove();
-      resolve(v);
-    };
-    const press = async (k) => {
-      if (busy) return;
-      if (k === "cancel") { if (canCancel) finish(null); return; }
-      if (k === "forgot") {
-        busy = true;
-        const ok = await askConfirm("Quên mã PIN thì chỉ có cách xoá sạch dữ liệu trên máy này rồi bắt đầu lại (có bản sao lưu thì khôi phục được). Xoá nhé?", "Xoá & mở khoá", true);
-        busy = false;
-        if (ok) finish("forgot");
-        return;
-      }
-      if (k === "back") pin = pin.slice(0, -1);
-      else if (/^\d$/.test(k) && pin.length < PIN_LEN) pin += k;
-      draw();
-      if (pin.length < PIN_LEN) return;
-      busy = true;
-      const r = await onSubmit(pin);
-      busy = false;
-      if (r === true) { finish(pin); return; }
-      pin = "";
-      draw();
-      if (r && r.title) $t.textContent = r.title;
-      if (r && (r.sub || r.error)) $s.textContent = r.error || r.sub;
-      $s.classList.toggle("bad", !!(r && r.error));
-      if (r && r.error) {
-        const box = el.querySelector(".dots");
-        box.classList.remove("shake");
-        void box.offsetWidth;
-        box.classList.add("shake");
-      }
-    };
-    const onKey = (e) => {
-      if (document.querySelector(".confirm-wrap")) return;
-      if (/^\d$/.test(e.key)) press(e.key);
-      else if (e.key === "Backspace") press("back");
-      else if (e.key === "Escape" && canCancel) press("cancel");
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    el.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-k]");
-      if (b) press(b.dataset.k);
-    });
-    document.addEventListener("keydown", onKey, true);
-    document.body.appendChild(el);
-  });
+  }
+  return `
+    <p class="note-text">Dữ liệu được <b>mã hoá bằng mật khẩu đồng bộ</b> rồi cất vào một gist bí mật trên GitHub của cậu. Mỗi máy (máy tính, điện thoại) nhập cùng token và mật khẩu này <b>một lần</b> là xong.</p>
+    <a class="btn ghost" href="${TOKEN_URL}" target="_blank" rel="noopener" style="width:100%">① Tạo token GitHub (chỉ quyền gist) ↗</a>
+    <p class="note-text">Trên trang GitHub: chọn thời hạn (Expiration) dài, ví dụ "No expiration", kéo xuống bấm <b>Generate token</b> rồi sao chép mã bắt đầu bằng <b>ghp_</b>. Máy thứ hai dùng lại đúng token đó cũng được.</p>
+    <form id="syncForm" autocomplete="off">
+      <label class="field">
+        <span>② Token GitHub</span>
+        <input class="input" name="token" type="password" placeholder="ghp_..." required />
+      </label>
+      <label class="field">
+        <span>③ Mật khẩu đồng bộ (ít nhất 6 ký tự)</span>
+        <input class="input" name="pass" type="password" placeholder="Giống nhau trên mọi máy" minlength="6" required />
+      </label>
+      <p class="note-text">⚠️ Quên mật khẩu đồng bộ thì không mở được dữ liệu trên mây, nhớ ghi lại nha.</p>
+      <div class="btn-row"><button type="submit" class="btn primary" id="syncSubmit">Bật đồng bộ ☁️</button></div>
+    </form>`;
 }
 
-async function lockNow() {
-  if (!getPin() || locked) return;
-  locked = true;
-  if (sheet) closeSheetSilently();
-  $(".app").hidden = true;
-  const r = await pinPad({
-    title: "Nhập mã PIN",
-    sub: "Ví đang được khoá 🔒",
-    showForgot: true,
-    onSubmit: async (pin) => ((await checkPin(pin)) ? true : { error: "Sai mã PIN rồi, thử lại nha 🥺" }),
-  });
-  if (r === "forgot") {
-    storePin(null);
-    state = defaultState();
-    saveLocal();
-    toast("Đã xoá dữ liệu & mở khoá 🌱");
+async function submitSyncForm(form) {
+  const fd = new FormData(form);
+  const token = String(fd.get("token") || "").trim();
+  const pass = String(fd.get("pass") || "");
+  if (!token) { toast("Dán token GitHub vào nha 🥺"); return; }
+  if (pass.length < 6) { toast("Mật khẩu đồng bộ cần ít nhất 6 ký tự"); return; }
+  const btn = $("#syncSubmit");
+  btn.disabled = true;
+  btn.textContent = "Đang kết nối… ⏳";
+  try {
+    const ok = await connectSync(token, pass);
+    if (ok) toast("Đã bật đồng bộ ☁️");
+  } catch (e) {
+    toast(syncErrorText(e));
   }
-  locked = false;
-  $(".app").hidden = false;
+  if (sheet) renderSheet();
   renderHome();
 }
 
@@ -777,38 +680,268 @@ function closeSheetSilently() {
   document.body.style.overflow = "";
 }
 
-async function setupPin() {
-  let first = null;
-  const r = await pinPad({
-    title: "Đặt mã PIN mới",
-    sub: `Nhập ${PIN_LEN} số dễ nhớ với cậu`,
-    canCancel: true,
-    onSubmit: async (pin) => {
-      if (!first) { first = pin; return { title: "Nhập lại mã PIN", sub: "Để chắc là không gõ nhầm nha" }; }
-      if (pin !== first) { first = null; return { title: "Đặt mã PIN mới", error: "Hai lần không khớp, nhập lại từ đầu nha" }; }
-      return true;
+/* ---------------- Đồng bộ giữa các máy qua GitHub Gist ----------------
+   Dữ liệu được mã hoá AES-GCM bằng khoá sinh từ "mật khẩu đồng bộ" (PBKDF2)
+   rồi mới lưu vào một gist bí mật. Token GitHub và khoá chỉ nằm trên từng máy;
+   GitHub không đọc được số tiền. */
+const SYNC_KEY = "vi-nho-xinh-sync";
+const GIST_FILE = "vi-nho-xinh.json";
+const GH_API = "https://api.github.com";
+const TOKEN_URL = "https://github.com/settings/tokens/new?scopes=gist&description=Vi%20Nho%20Xinh";
+
+// { token, gistId, key (khoá AES dạng base64), salt, at (phiên bản trên mây đã biết), dirtyAt, dev }
+let sync = loadSync();
+let syncStatus = { s: "idle", t: 0, msg: "" }; // idle | busy | ok | error | conflict
+let cryptoKey = null;
+let pushTimer = null;
+let syncRunning = null;
+let syncAgain = false;
+
+function loadSync() {
+  try { return JSON.parse(localStorage.getItem(SYNC_KEY) || "null") || {}; } catch { return {}; }
+}
+function storeSync() {
+  try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch { /* bỏ qua */ }
+}
+function syncOn() { return !!(sync.token && sync.gistId && sync.key); }
+
+function b64(buf) {
+  const a = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+}
+async function getKey() {
+  if (!cryptoKey) cryptoKey = await crypto.subtle.importKey("raw", unb64(sync.key), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return cryptoKey;
+}
+async function seal(data, key, salt, dev) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(data)));
+  return { app: "vi-nho-xinh", v: 1, at: Date.now(), dev, salt, iv: b64(iv), ct: b64(ct) };
+}
+async function unseal(file, key) {
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(file.iv) }, key, unb64(file.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch {
+    throw Object.assign(new Error("bad-pass"), { code: "bad-pass" });
+  }
+}
+
+/** Dữ liệu đem đồng bộ (chế độ ẩn số tiền là tuỳ chọn riêng từng máy) */
+function syncPayload() {
+  const { hidden, ...rest } = state;
+  return rest;
+}
+function hasLocalData() {
+  return CATS.some((c) => catTotal(c.key)) || state.history.length > 0 || state.recon.checks.length > 0;
+}
+
+async function gh(path, opts = {}, token = sync.token) {
+  const res = await fetch(GH_API + path, {
+    ...opts,
+    cache: "no-store",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      ...(opts.body ? { "Content-Type": "application/json" } : {}),
     },
   });
-  if (!r) return false;
-  if (!storePin(await makePinRecord(r))) { toast("Không lưu được mã PIN 😢"); return false; }
+  if (!res.ok) throw Object.assign(new Error("github " + res.status), { status: res.status });
+  return res.json();
+}
+async function readGist(id = sync.gistId, token = sync.token) {
+  const g = await gh(`/gists/${id}`, {}, token);
+  const f = g.files && g.files[GIST_FILE];
+  if (!f) throw Object.assign(new Error("no-file"), { status: 404 });
+  const text = f.truncated ? await (await fetch(f.raw_url, { cache: "no-store" })).text() : f.content;
+  return JSON.parse(text);
+}
+function writeGist(file) {
+  return gh(`/gists/${sync.gistId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ files: { [GIST_FILE]: { content: JSON.stringify(file) } } }),
+  });
+}
+
+function syncErrorText(e) {
+  if (e.code === "bad-pass") return "Mật khẩu đồng bộ không khớp (có thể đã đổi ở máy khác)";
+  if (e.status === 401) return "Token GitHub sai hoặc đã hết hạn";
+  if (e.status === 403) return "Token chưa có quyền gist, hoặc GitHub tạm chặn";
+  if (e.status === 404) return "Không tìm thấy dữ liệu trên mây (gist bị xoá?)";
+  if (e.status) return "GitHub báo lỗi " + e.status;
+  return "Không kết nối được mạng";
+}
+
+function setSyncStatus(s, msg = "") {
+  syncStatus = { s, t: Date.now(), msg };
+  renderSyncBar();
+  if (sheet && sheet.view === "menu") renderSheet();
+}
+
+function syncText() {
+  const st = syncStatus;
+  const time = (t) => new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  if (!syncOn()) return "💾 Chỉ lưu trên máy này · bấm để bật đồng bộ ☁️";
+  if (st.s === "busy") return "⏳ Đang đồng bộ…";
+  if (st.s === "ok") return `☁️ Đã đồng bộ lúc ${time(st.t)}`;
+  if (st.s === "error") return `⚠️ Chưa đồng bộ được: ${st.msg}`;
+  if (st.s === "conflict") return "⚠️ Hai máy có dữ liệu khác nhau · bấm Đồng bộ ngay để chọn";
+  return "☁️ Đồng bộ đang bật";
+}
+
+function renderSyncBar() {
+  const el = $("#syncBar");
+  if (!el) return;
+  el.classList.toggle("err", syncOn() && (syncStatus.s === "error" || syncStatus.s === "conflict"));
+  el.textContent = syncText();
+}
+
+function markDirty() {
+  if (!syncOn()) return;
+  sync.dirtyAt = Date.now();
+  storeSync();
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => syncNow(), 1500);
+}
+
+async function pushLocal() {
+  const startedAt = sync.dirtyAt;
+  const file = await seal(syncPayload(), await getKey(), sync.salt, sync.dev);
+  await writeGist(file);
+  sync.at = file.at;
+  if (sync.dirtyAt === startedAt) sync.dirtyAt = 0; // có sửa thêm trong lúc gửi thì lần sau gửi tiếp
+  storeSync();
+}
+
+async function applyRemote(remote) {
+  const data = await unseal(remote, await getKey());
+  state = mergeState(defaultState(), { ...data, hidden: state.hidden });
+  saveLocal();
+  sync.at = remote.at;
+  sync.dirtyAt = 0;
+  storeSync();
+  if (sheet && sheet.view !== "menu") {
+    closeSheetSilently();
+    toast("Đã cập nhật dữ liệu mới từ máy khác ☁️");
+  }
+  renderHome();
+}
+
+/** Đồng bộ hai chiều: kéo bản mới trên mây về, hoặc gửi thay đổi của máy này lên */
+function syncNow({ ask = true } = {}) {
+  if (!syncOn()) return Promise.resolve();
+  if (syncRunning) { syncAgain = true; return syncRunning; }
+  clearTimeout(pushTimer);
+  syncRunning = (async () => {
+    setSyncStatus("busy");
+    try {
+      const remote = await readGist();
+      // Bản do chính máy này gửi (GitHub đôi khi trả bản cũ hơn một chút) → coi như không đổi
+      const ownOld = remote.dev === sync.dev && remote.at <= sync.at;
+      const changed = remote.at !== sync.at && !ownOld;
+      if (changed && sync.dirtyAt) {
+        if (!ask) { setSyncStatus("conflict"); return; }
+        const pick = await askChoice(
+          "Dữ liệu trên mây vừa được sửa ở máy khác, mà máy này cũng có thay đổi chưa đồng bộ. Cậu muốn giữ bản nào?",
+          [{ v: "local", label: "Giữ bản máy này 📱" }, { v: "remote", label: "Lấy bản trên mây ☁️", cls: "primary" }],
+          "🤔");
+        if (!pick) { setSyncStatus("conflict"); return; }
+        if (pick === "remote") await applyRemote(remote);
+        else await pushLocal();
+      } else if (changed) {
+        await applyRemote(remote);
+      } else if (sync.dirtyAt) {
+        await pushLocal();
+      }
+      setSyncStatus("ok");
+    } catch (e) {
+      setSyncStatus("error", syncErrorText(e));
+    } finally {
+      syncRunning = null;
+      if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(), 0); }
+    }
+  })();
+  return syncRunning;
+}
+
+/** Bật đồng bộ trên máy này: tìm gist cũ của app (nếu có), không thì tạo mới */
+async function connectSync(token, pass) {
+  await gh("/user", {}, token); // kiểm tra token
+  let found = null;
+  for (let page = 1; page <= 10 && !found; page++) {
+    const list = await gh(`/gists?per_page=100&page=${page}`, {}, token);
+    found = list.find((g) => g.files && g.files[GIST_FILE]);
+    if (list.length < 100) break;
+  }
+  const dev = uid();
+  if (found) {
+    const remote = await readGist(found.id, token);
+    const key = await deriveKey(pass, unb64(remote.salt));
+    const data = await unseal(remote, key); // sai mật khẩu thì dừng ở đây
+    let pick = "remote";
+    if (hasLocalData()) {
+      pick = await askChoice(
+        "Trên mây đã có dữ liệu từ máy khác. Cậu muốn dùng bản nào cho tất cả các máy?",
+        [{ v: "local", label: "Giữ bản máy này 📱" }, { v: "remote", label: "Lấy bản trên mây ☁️", cls: "primary" }],
+        "☁️");
+      if (!pick) return false;
+    }
+    sync = { token, gistId: found.id, key: b64(await crypto.subtle.exportKey("raw", key)), salt: remote.salt, at: remote.at, dirtyAt: 0, dev };
+    cryptoKey = key;
+    storeSync();
+    if (pick === "remote") {
+      state = mergeState(defaultState(), { ...data, hidden: state.hidden });
+      saveLocal();
+    } else {
+      sync.dirtyAt = Date.now();
+      await pushLocal();
+    }
+  } else {
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    const key = await deriveKey(pass, unb64(salt));
+    const file = await seal(syncPayload(), key, salt, dev);
+    const g = await gh("/gists", {
+      method: "POST",
+      body: JSON.stringify({
+        description: "Ví Nhỏ Xinh – dữ liệu đồng bộ (đã mã hoá)",
+        public: false,
+        files: { [GIST_FILE]: { content: JSON.stringify(file) } },
+      }),
+    }, token);
+    sync = { token, gistId: g.id, key: b64(await crypto.subtle.exportKey("raw", key)), salt, at: file.at, dirtyAt: 0, dev };
+    cryptoKey = key;
+    storeSync();
+  }
+  setSyncStatus("ok");
   return true;
 }
 
-async function verifyCurrentPin(title) {
-  const r = await pinPad({
-    title,
-    sub: "Nhập mã PIN hiện tại",
-    canCancel: true,
-    onSubmit: async (pin) => ((await checkPin(pin)) ? true : { error: "Sai mã PIN rồi 🥺" }),
-  });
-  return !!r;
+function disconnectSync() {
+  clearTimeout(pushTimer);
+  sync = {};
+  cryptoKey = null;
+  try { localStorage.removeItem(SYNC_KEY); } catch { /* bỏ qua */ }
+  setSyncStatus("idle");
 }
 
-let hiddenAt = 0;
+// Quay lại app / có mạng lại → kéo bản mới; rời app → gửi ngay phần chưa gửi
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) lockNow();
+  if (!syncOn()) return;
+  if (document.hidden) { if (sync.dirtyAt) syncNow({ ask: false }); }
+  else syncNow();
 });
+window.addEventListener("focus", () => { if (syncOn() && !syncRunning) syncNow(); });
+window.addEventListener("online", () => syncNow());
 
 /* ---------------- Actions ---------------- */
 function readAmount() {
@@ -828,23 +961,6 @@ const actions = {
     renderHome();
   },
   "open-menu"() { openSheet("menu"); },
-  "lock-now"() { lockNow(); },
-  async "set-pin"() {
-    if (await setupPin()) toast("Đã bật mã PIN 🔐");
-    if (sheet) renderSheet();
-    renderHome();
-  },
-  async "change-pin"() {
-    if (!(await verifyCurrentPin("Đổi mã PIN"))) return;
-    if (await setupPin()) toast("Đã đổi mã PIN 🔑");
-  },
-  async "remove-pin"() {
-    if (!(await verifyCurrentPin("Tắt mã PIN"))) return;
-    storePin(null);
-    toast("Đã tắt mã PIN 🔓");
-    if (sheet) renderSheet();
-    renderHome();
-  },
   "open-cat"(btn) { openSheet(btn.dataset.key); },
   close() { closeSheet(); },
   back() { sheet.view = "main"; sheet.editId = null; renderSheet(); },
@@ -952,6 +1068,17 @@ const actions = {
   "delete-item"() { removeItem(false); },
   "done-item"() { removeItem(true); },
 
+  // Đồng bộ
+  async "sync-now"() {
+    await syncNow();
+    if (syncStatus.s === "ok") toast("Đã đồng bộ ☁️");
+  },
+  async "sync-off"() {
+    if (!(await askConfirm("Tắt đồng bộ trên máy này? Dữ liệu trên máy và trên mây vẫn giữ nguyên, bật lại lúc nào cũng được.", "Tắt"))) return;
+    disconnectSync();
+    toast("Đã tắt đồng bộ trên máy này");
+  },
+
   // Menu
   async export() {
     const json = JSON.stringify(state, null, 2);
@@ -965,7 +1092,10 @@ const actions = {
   },
   import() { $("#importFile").click(); },
   async reset() {
-    if (!(await askConfirm("Xoá TOÀN BỘ dữ liệu? Không thể hoàn tác đâu nha 😱", "Xoá hết", true))) return;
+    const msg = syncOn()
+      ? "Xoá TOÀN BỘ dữ liệu, cả trên mây và mọi máy đang đồng bộ? Không thể hoàn tác đâu nha 😱"
+      : "Xoá TOÀN BỘ dữ liệu? Không thể hoàn tác đâu nha 😱";
+    if (!(await askConfirm(msg, "Xoá hết", true))) return;
     state = defaultState();
     save();
     closeSheet();
@@ -1090,6 +1220,9 @@ document.addEventListener("submit", (e) => {
   if (e.target.id === "itemForm") {
     e.preventDefault();
     submitItem(e.target);
+  } else if (e.target.id === "syncForm") {
+    e.preventDefault();
+    submitSyncForm(e.target);
   }
 });
 
@@ -1112,6 +1245,11 @@ $("#importFile").addEventListener("change", async (e) => {
 
 // Đồng bộ khi mở app ở nhiều tab
 window.addEventListener("storage", (e) => {
+  if (e.key === SYNC_KEY) {
+    sync = loadSync();
+    cryptoKey = null;
+    renderSyncBar();
+  }
   if (e.key === STORE_KEY) {
     state = loadState();
     renderHome();
@@ -1119,5 +1257,6 @@ window.addEventListener("storage", (e) => {
   }
 });
 
-if (getPin()) lockNow();
-else renderHome();
+try { localStorage.removeItem("vi-nho-xinh-pin"); } catch {} // dọn mã PIN của bản cũ
+renderHome();
+syncNow(); // mở app → kéo bản mới nhất trên mây về
