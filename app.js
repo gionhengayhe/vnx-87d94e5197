@@ -69,6 +69,10 @@ function defaultState() {
     paylater: [],
     history: [],
     hidden: false,
+    // Đối chiếu MoMo với app chi tiêu khác (app đó không tự cộng lãi MoMo)
+    momoApp: null,   // số dư MoMo đang ghi bên app chi tiêu; null = chưa theo dõi
+    momoBooked: 0,   // phần lệch đã ghi sang app chi tiêu (cộng dồn)
+    momoChecks: [],  // các lần đối chiếu, mới nhất trước: { t, real, app, booked }
   };
 }
 
@@ -92,6 +96,9 @@ function mergeState(base, data) {
     if (c.kind === "single") s[c.key] = Number(s[c.key]) || 0;
   }
   if (!Array.isArray(s.history)) s.history = [];
+  s.momoApp = s.momoApp == null || s.momoApp === "" ? null : Number(s.momoApp) || 0;
+  s.momoBooked = Number(s.momoBooked) || 0;
+  if (!Array.isArray(s.momoChecks)) s.momoChecks = [];
   return s;
 }
 
@@ -203,6 +210,22 @@ function cashCount() {
   return DENOMS.reduce((s, d) => s + (Number(state.cash[d]) || 0), 0);
 }
 
+/* ----- Đối chiếu MoMo với app chi tiêu ----- */
+/** Chênh lệch = số dư MoMo thực tế − số dư đang ghi bên app chi tiêu (null nếu chưa theo dõi) */
+const momoDiff = () => (state.momoApp == null ? null : state.momo - state.momoApp);
+/** Tổng phần lệch cộng dồn tại một lần đối chiếu (kể cả phần đã ghi sang app) */
+const checkTotal = (k) => k.booked + k.real - k.app;
+
+function recordMomoCheck() {
+  if (state.momoApp == null) return;
+  const rec = { t: Date.now(), real: state.momo, app: state.momoApp, booked: state.momoBooked };
+  const last = state.momoChecks[0];
+  // Mỗi ngày giữ một lần đối chiếu (lần sau cùng trong ngày)
+  if (last && new Date(last.t).toDateString() === new Date(rec.t).toDateString()) state.momoChecks[0] = rec;
+  else state.momoChecks.unshift(rec);
+  state.momoChecks = state.momoChecks.slice(0, 90);
+}
+
 function log(key, text, delta) {
   if (!delta) return;
   state.history.unshift({ t: Date.now(), cat: key, text, delta });
@@ -253,6 +276,7 @@ function renderHome() {
   $("#grid").innerHTML = CATS.map((c) => {
     let sub;
     if (c.kind === "cash") sub = `${cashCount()} tờ`;
+    else if (c.key === "momo" && momoDiff()) sub = `Lệch app chi tiêu ${money(momoDiff(), { sign: true })}`;
     else if (c.kind === "single") sub = "Số dư ví";
     else sub = state[c.key].length ? `${state[c.key].length} khoản` : "Chưa có khoản nào";
     return `
@@ -393,7 +417,60 @@ function renderSingle(c) {
     </div>
     <div class="btn-row">
       <button class="btn primary" data-action="single-set">Đặt làm số dư mới ✏️</button>
-    </div>`;
+    </div>
+    ${c.key === "momo" ? renderMomoRecon() : ""}`;
+}
+
+function renderMomoRecon() {
+  const d = momoDiff();
+  const appField = (label) => `
+    <label class="field">
+      <span>${label}</span>
+      <input class="input" id="appAmt" data-money inputmode="decimal" placeholder="Số dư MoMo bên app chi tiêu" autocomplete="off" />
+      <div class="preview"></div>
+    </label>
+    <div class="btn-row"><button class="btn ghost" data-action="momo-app-set">Lưu số dư bên app 📱</button></div>`;
+  const head = `<h4 class="menu-h">📱 Đối chiếu với app chi tiêu</h4>`;
+
+  if (d == null) {
+    return `${head}
+      <p class="note-text">App chi tiêu không tự cộng lãi MoMo nên số dư bên đó hay lệch với thực tế. Nhập số dư MoMo đang ghi bên app đó, mình sẽ theo dõi phần chênh lệch giúp cậu nha.</p>
+      ${appField("Số dư MoMo bên app chi tiêu")}`;
+  }
+
+  const total = state.momoBooked + d;
+  const checks = state.momoChecks;
+  const rows = checks.slice(0, 10).map((k, i) => {
+    const prev = checks[i + 1];
+    const grow = prev ? checkTotal(k) - checkTotal(prev) : null;
+    return `<li>
+      <span>📅 ${new Date(k.t).toLocaleDateString("vi-VN")}</span>
+      <span class="muted">lệch ${money(k.real - k.app, { force: true, sign: true })}</span>
+      <span class="${grow > 0 ? "up" : grow < 0 ? "down" : "muted"}">${grow == null ? "lần đầu" : money(grow, { force: true, sign: true })}</span>
+    </li>`;
+  }).join("");
+
+  let trend = "";
+  if (checks.length > 1) {
+    const first = checks[checks.length - 1], last = checks[0];
+    const grow = checkTotal(last) - checkTotal(first);
+    const days = Math.max(1, Math.round((last.t - first.t) / 86400000));
+    trend = `<p class="note-text">Từ ${new Date(first.t).toLocaleDateString("vi-VN")} đến nay lệch tăng ${money(grow, { force: true, sign: true })} (≈ ${money(grow / days, { force: true, sign: true })}/ngày).</p>`;
+  }
+
+  return `${head}
+    <div class="recon">
+      <div class="recon-grid">
+        <div><div class="t">Bên app chi tiêu</div><div class="v">${money(state.momoApp, { force: true })}</div></div>
+        <div><div class="t">Chênh lệch (lãi chưa ghi)</div><div class="v ${d > 0 ? "up" : d < 0 ? "down" : ""}">${money(d, { force: true, sign: true })}</div></div>
+      </div>
+      ${state.momoBooked ? `<p class="note-text">Tổng lãi theo dõi được: <b>${money(total, { force: true, sign: true })}</b> (đã ghi sang app ${money(state.momoBooked, { force: true, sign: true })})</p>` : ""}
+    </div>
+    <p class="note-text">Nạp thêm / Chi tiêu ở trên sẽ cộng/trừ luôn số dư bên app chi tiêu, nên phần lệch chỉ còn là tiền lãi. Khi mở MoMo thấy số dư mới thì bấm "Đặt làm số dư mới".</p>
+    ${d ? `<div class="btn-row"><button class="btn mint" data-action="momo-book">${d > 0 ? "Đã ghi phần lãi vào app chi tiêu ✅" : "Đã chỉnh app chi tiêu cho khớp ✅"}</button></div>` : ""}
+    ${appField("Sửa số dư bên app chi tiêu")}
+    ${rows ? `<h4 class="menu-h">Các lần đối chiếu</h4>${trend}<ul class="recon-list">${rows}</ul>` : ""}
+    <div class="btn-row"><button class="link-btn" data-action="momo-untrack">Ngừng đối chiếu</button></div>`;
 }
 
 /* ----- Danh sách khoản ----- */
@@ -757,8 +834,48 @@ const actions = {
     const before = state[c.key];
     state[c.key] = v;
     log(c.key, `${c.name}: cập nhật số dư`, v - before);
+    if (c.key === "momo") recordMomoCheck();
     save();
     toast("Đã cập nhật số dư 💖");
+    renderSheet();
+    renderHome();
+  },
+
+  // Đối chiếu MoMo với app chi tiêu
+  "momo-app-set"() {
+    const input = $("#appAmt");
+    const v = parseMoney(input?.value);
+    if (!Number.isFinite(v) || v < 0) { toast("Nhập số tiền hợp lệ giúp mình nha 🥺"); input?.focus(); return; }
+    state.momoApp = v;
+    recordMomoCheck();
+    save();
+    toast("Đã lưu số dư bên app chi tiêu 📱");
+    renderSheet();
+    renderHome();
+  },
+  async "momo-book"() {
+    const d = momoDiff();
+    if (!d) return;
+    const q = d > 0
+      ? `Cậu đã ghi khoản thu ${money(d, { force: true })} (lãi MoMo) vào app chi tiêu rồi đúng không? Mình sẽ coi hai bên đã khớp.`
+      : `Cậu đã chỉnh app chi tiêu giảm ${money(-d, { force: true })} cho khớp rồi đúng không?`;
+    if (!(await askConfirm(q, "Ghi rồi"))) return;
+    if (!sheet) return;
+    state.momoBooked += d;
+    state.momoApp = state.momo;
+    recordMomoCheck();
+    save();
+    toast("Hai bên khớp rồi 🎯");
+    renderSheet();
+    renderHome();
+  },
+  async "momo-untrack"() {
+    if (!(await askConfirm("Ngừng đối chiếu với app chi tiêu? Các lần đối chiếu đã lưu sẽ bị xoá.", "Ngừng", true))) return;
+    if (!sheet) return;
+    state.momoApp = null;
+    state.momoBooked = 0;
+    state.momoChecks = [];
+    save();
     renderSheet();
     renderHome();
   },
@@ -796,6 +913,8 @@ async function changeSingle(sign) {
   const c = CAT[sheet.key];
   if (sign < 0 && v > state[c.key] && !(await askConfirm(`Số dư ${c.name} sẽ bị âm. Vẫn tiếp tục?`, "Vẫn trừ"))) return;
   state[c.key] += sign * v;
+  // Nạp/chi cũng được ghi bên app chi tiêu, nên số dư bên đó đổi theo
+  if (c.key === "momo" && state.momoApp != null) state.momoApp += sign * v;
   log(c.key, `${c.name}: ${sign > 0 ? "nạp thêm" : "chi tiêu"}`, sign * v);
   save();
   toast(sign > 0 ? "Ting ting! Đã cộng tiền 💰" : "Đã trừ tiền 💸");
@@ -853,7 +972,7 @@ function submitItem(form) {
 }
 
 function updatePreview(input) {
-  const p = $("#amtPreview");
+  const p = input.closest(".field")?.querySelector(".preview");
   if (!p) return;
   const raw = input.value.trim();
   if (!raw) { p.textContent = ""; p.classList.remove("bad"); return; }
@@ -880,6 +999,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.id === "amt" && sheet && CAT[sheet.key]?.kind === "single") {
     e.preventDefault();
     actions["single-set"]();
+  }
+  if (e.key === "Enter" && e.target.id === "appAmt" && sheet) {
+    e.preventDefault();
+    actions["momo-app-set"]();
   }
 });
 

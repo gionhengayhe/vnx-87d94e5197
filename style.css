@@ -255,6 +255,17 @@ textarea.input { height: 76px; padding: 12px 14px; resize: vertical; }
 .menu-list .btn { width: 100%; text-align: left; padding: 0 16px; flex: none; }
 .note-text { font-size: 13px; color: var(--muted); font-weight: 700; line-height: 1.5; }
 
+/* đối chiếu MoMo với app chi tiêu */
+.recon { background: #fff; border-radius: 20px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(200,140,180,.1); }
+.recon-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.recon .t { font-weight: 800; font-size: 12.5px; opacity: .75; }
+.recon .v { font-weight: 900; font-size: 19px; word-break: break-word; }
+.recon .note-text { margin: 10px 0 0; }
+.recon-list { list-style: none; margin: 0; background: #fff; border-radius: 18px; padding: 2px 14px; }
+.recon-list li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: 13px; font-weight: 800; }
+.recon-list li:last-child { border-bottom: 0; }
+.muted { color: var(--muted); }
+
 /* toast */
 .toast {
   position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 30px); opacity: 0; z-index: 99;
